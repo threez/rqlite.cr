@@ -7,6 +7,8 @@ tagged via `make tag`).
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-27
+
 - Fixed `db.transaction` after a failed commit: the pooled connection refused
   every further transaction with "There is an existing transaction in this
   connection".
