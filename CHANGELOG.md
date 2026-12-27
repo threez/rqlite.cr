@@ -7,6 +7,24 @@ tagged via `make tag`).
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-27
+
+- Fixed `db.transaction` after a failed commit: the pooled connection refused
+  every further transaction with "There is an existing transaction in this
+  connection".
+- Errors that rqlite reports for a whole request, e.g. a lost leadership, now
+  raise `Rqlite::Error` with rqlite's message. `db.transaction` and `bulk_exec`
+  ignored them, so the writes were silently lost.
+- `freshness` is now sent with `level=none`. It was parsed but never used.
+- Fixed `read(Float64)` for values without a fraction, e.g. `2.0`, which rqlite
+  sends as an integer, and added the missing nilable reads, e.g. `read(Int32?)`,
+  `read(Bool?)` and `read(Time?)`.
+- `load` with an `IO` sends the whole content again when it retries after a
+  connection error. It sent only the unread rest, usually nothing.
+- `backup` raises the `File::Error` if it cannot open the destination, instead of
+  downloading again and raising `DB::ConnectionLost`.
+- IPv6 addresses like `[::1]:4001` work in the `hosts` URI parameter.
+
 ## [1.0.0] - 2026-11-15
 
 Closing pass before declaring the API stable: confirmed, against live

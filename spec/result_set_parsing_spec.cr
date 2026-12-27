@@ -173,4 +173,31 @@ describe Rqlite::ResultSet do
     rs.move_next
     rs.read(Time).should eq(Time.utc(2026, 11, 15, 12, 30, 0, nanosecond: 500_000_000))
   end
+
+  it "reads a real column whose value has no fraction, which rqlite sends as a JSON integer" do
+    rs = result_set_for(["price", "price"], ["real", "real"], "[[2, 2]]")
+    rs.move_next
+    rs.read(Float64).should eq(2.0)
+    rs.read(Float64?).should eq(2.0)
+  end
+
+  it "reads nilable narrowed types" do
+    {% for type in %w[Int8 Int16 Int32 UInt8 UInt16 UInt32 Float32 Float64] %}
+      rs = result_set_for(["v"], ["integer"], "[[7], [null]]")
+      rs.move_next
+      rs.read({{ type.id }}?).should eq(7)
+      rs.move_next
+      rs.read({{ type.id }}?).should be_nil
+    {% end %}
+  end
+
+  it "reads nilable Bool and Time" do
+    rs = result_set_for(["a", "t"], ["integer", "text"], %([[1, "2026-01-02T03:04:05Z"], [null, null]]))
+    rs.move_next
+    rs.read(Bool?).should be_true
+    rs.read(Time?).should eq(Time.utc(2026, 1, 2, 3, 4, 5))
+    rs.move_next
+    rs.read(Bool?).should be_nil
+    rs.read(Time?).should be_nil
+  end
 end

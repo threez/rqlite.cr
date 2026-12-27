@@ -126,7 +126,8 @@ class Rqlite::Connection < DB::Connection
         pair = pair.strip
         next if pair.empty?
 
-        if colon_index = pair.index(':')
+        # The colons of an IPv6 address like `[::1]` do not start the port
+        if colon_index = pair.index(':', pair.index(']') || 0)
           {pair[0...colon_index], pair[(colon_index + 1)..].to_i}
         else
           {pair, 4001}
@@ -232,7 +233,11 @@ class Rqlite::Connection < DB::Connection
   def query_statement(statement_array : Array(JSON::Any)) : JSON::Any
     raise Rqlite::TransactionReadNotSupportedError.new if @transaction_buffer
 
-    post_db("/db/query", wrap_statement(statement_array), query_params: {"level" => rqlite_options.level.to_param})
+    params = {"level" => rqlite_options.level.to_param}
+    if rqlite_options.level.none? && (freshness = rqlite_options.freshness)
+      params["freshness"] = freshness
+    end
+    post_db("/db/query", wrap_statement(statement_array), query_params: params)
   end
 
   # ── Transactions ──────────────────────────────────────────────────────
@@ -269,6 +274,11 @@ class Rqlite::Connection < DB::Connection
     return if buffer.nil? || buffer.empty?
 
     send_bulk(buffer, transaction: true)
+  rescue ex
+    # rqlite has rolled back, but crystal-db only ends the transaction after a
+    # successful commit. The pooled connection would refuse any further one.
+    release_from_transaction
+    raise ex
   end
 
   def perform_rollback_transaction : Nil
@@ -513,7 +523,11 @@ class Rqlite::Connection < DB::Connection
   # traffic in flight.
   def load(source : String | Bytes | IO, format : LoadFormat) : Nil
     content_type = format.sql? ? "text/plain" : "application/octet-stream"
+    # A retry must send all of it again, not just what is left to read
+    source = source.getb_to_end if source.is_a?(IO) && !source.is_a?(File | IO::Memory)
+    start = source.pos if source.is_a?(File | IO::Memory)
     response = with_failover do |client|
+      source.pos = start if start && source.is_a?(File | IO::Memory)
       client.post("/db/load", headers: HTTP::Headers{"Content-Type" => content_type}, body: source)
     end
 
@@ -568,6 +582,8 @@ class Rqlite::Connection < DB::Connection
 
       total_attempts.times do |attempt|
         return yield @http
+      rescue ex : File::Error
+        raise ex # the destination of a backup, not the connection
       rescue ex : IO::Error | Socket::Error | IO::TimeoutError
         last_error = ex
         next if attempt == total_attempts - 1
@@ -673,6 +689,12 @@ class Rqlite::Connection < DB::Connection
       rescue ex : JSON::ParseException
         raise Rqlite::Error.new("rqlite returned invalid JSON for #{request_path}: #{ex.message}")
       end
+
+    # A failure of the whole request, e.g. a lost leadership, also comes with
+    # HTTP 200, and without results that could tell.
+    if error = json["error"]?
+      raise Rqlite::Error.new(error.as_s? || error.to_json)
+    end
 
     if raft_index = json["raft_index"]?
       @last_raft_index = raft_index.as_i64

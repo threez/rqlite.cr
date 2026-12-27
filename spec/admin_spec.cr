@@ -40,6 +40,40 @@ private class StreamingClient < HTTP::Client
   end
 end
 
+# Reads the request body, then loses the connection once.
+private class DroppingPostClient < HTTP::Client
+  getter bodies = [] of String
+
+  def initialize
+    super("127.0.0.1", 1)
+  end
+
+  def post(path : String, headers : HTTP::Headers? = nil, body = nil) : HTTP::Client::Response
+    bodies << case body
+    when IO    then body.gets_to_end
+    when Bytes then String.new(body)
+    else            body.to_s
+    end
+    raise IO::Error.new("connection reset") if bodies.size == 1
+    HTTP::Client::Response.new(200)
+  end
+end
+
+# An IO that cannot be rewound.
+private class PipeLikeIO < IO
+  def initialize(content : String)
+    @content = IO::Memory.new(content)
+  end
+
+  def read(slice : Bytes) : Int32
+    @content.read(slice)
+  end
+
+  def write(slice : Bytes) : Nil
+    raise IO::Error.new("read-only")
+  end
+end
+
 private def connection_with(client : HTTP::Client)
   options = DB::Connection::Options.new
   rqlite_options = Rqlite::Connection::Options.new
@@ -202,6 +236,21 @@ describe "Rqlite::Connection cluster management" do
       expect_raises(Rqlite::Error) do
         connection.load("bad dump", format: Rqlite::Connection::LoadFormat::Sql)
       end
+    end
+  end
+
+  it "reports a file error of #backup as such, not as a lost connection" do
+    client = StreamingClient.new("5\r\nhello\r\n0\r\n\r\n")
+    connection = connection_with(client)
+    expect_raises(File::NotFoundError) { connection.backup("/nonexistent/backup.sqlite") }
+    client.requests.size.should eq(1)
+  end
+
+  it "sends the whole IO again when #load has to retry" do
+    [IO::Memory.new("the dump"), PipeLikeIO.new("the dump")].each do |source|
+      client = DroppingPostClient.new
+      connection_with(client).load(source, format: Rqlite::Connection::LoadFormat::Sql)
+      client.bodies.should eq(["the dump", "the dump"])
     end
   end
 end

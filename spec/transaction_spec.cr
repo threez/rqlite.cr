@@ -34,6 +34,19 @@ private class FailingResultClient < HTTP::Client
   end
 end
 
+private class FixedResponseClient < HTTP::Client
+  getter paths = [] of String
+
+  def initialize(@response_body : String)
+    super("127.0.0.1", 1)
+  end
+
+  def post(path : String, headers : HTTP::Headers? = nil, body = nil) : HTTP::Client::Response
+    @paths << path
+    HTTP::Client::Response.new(200, body: @response_body)
+  end
+end
+
 private def connection_with(client : HTTP::Client)
   options = DB::Connection::Options.new
   rqlite_options = Rqlite::Connection::Options.new
@@ -106,6 +119,28 @@ describe "Rqlite::Connection buffered transactions" do
     connection.perform_commit_transaction
 
     client.requests.should be_empty
+  end
+
+  it "raises when rqlite reports an error for the whole request instead of a statement" do
+    connection = connection_with(FixedResponseClient.new(%({"results":[],"error":"leadership lost while committing log"})))
+
+    connection.perform_begin_transaction
+    connection.exec_statement([JSON::Any.new("INSERT INTO foo (name) VALUES ('alice')")])
+    expect_raises(Rqlite::Error, "leadership lost while committing log") do
+      connection.perform_commit_transaction
+    end
+  end
+
+  it "leaves the connection usable after a failed commit" do
+    client = FailingResultClient.new
+    connection = connection_with(client)
+
+    2.times do
+      expect_raises(Rqlite::Error, "no such table: bar") do
+        connection.transaction { |tx| tx.connection.exec "INSERT INTO bar (name) VALUES ('bob')" }
+      end
+    end
+    client.requests.size.should eq(2)
   end
 
   describe "savepoints" do
