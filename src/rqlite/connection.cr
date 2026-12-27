@@ -126,7 +126,8 @@ class Rqlite::Connection < DB::Connection
         pair = pair.strip
         next if pair.empty?
 
-        if colon_index = pair.index(':')
+        # The colons of an IPv6 address like `[::1]` do not start the port
+        if colon_index = pair.index(':', pair.index(']') || 0)
           {pair[0...colon_index], pair[(colon_index + 1)..].to_i}
         else
           {pair, 4001}

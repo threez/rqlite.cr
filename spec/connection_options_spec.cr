@@ -86,6 +86,12 @@ describe Rqlite::Connection::Options do
       opts.extra_hosts.should eq([{"node2", 4001}])
     end
 
+    it "parses IPv6 addresses in the hosts query param" do
+      uri = URI.parse("rqlite://localhost:4001/?hosts=[::1]:4002,[::2]")
+      opts = Rqlite::Connection::Options.from_uri(uri)
+      opts.extra_hosts.should eq([{"[::1]", 4002}, {"[::2]", 4001}])
+    end
+
     it "parses db_timeout, retries, qualify_columns, norwrandom, norwtime" do
       uri = URI.parse("rqlite://localhost:4001/?db_timeout=2s&retries=3&qualify_columns=true&norwrandom=true&norwtime=true")
       opts = Rqlite::Connection::Options.from_uri(uri)
