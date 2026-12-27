@@ -232,7 +232,11 @@ class Rqlite::Connection < DB::Connection
   def query_statement(statement_array : Array(JSON::Any)) : JSON::Any
     raise Rqlite::TransactionReadNotSupportedError.new if @transaction_buffer
 
-    post_db("/db/query", wrap_statement(statement_array), query_params: {"level" => rqlite_options.level.to_param})
+    params = {"level" => rqlite_options.level.to_param}
+    if rqlite_options.level.none? && (freshness = rqlite_options.freshness)
+      params["freshness"] = freshness
+    end
+    post_db("/db/query", wrap_statement(statement_array), query_params: params)
   end
 
   # ── Transactions ──────────────────────────────────────────────────────
