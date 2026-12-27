@@ -110,6 +110,22 @@ class Rqlite::ResultSet < DB::ResultSet
     read_float.to_f32
   end
 
+  # Go encodes a real without a fraction as a JSON integer, e.g. `2.0` as `2`.
+  def read(t : Float64.class) : Float64
+    read_float
+  end
+
+  {% for type in %w[Bool Int8 Int16 Int32 UInt8 UInt16 UInt32 Float32 Float64 Time] %}
+    def read(t : {{ type.id }}?.class) : {{ type.id }}?
+      if @values[@row_index][@column_index].raw.nil?
+        @column_index += 1
+        nil
+      else
+        read({{ type.id }})
+      end
+    end
+  {% end %}
+
   # Parses an RFC3339 string first (what `Rqlite.param_to_json` writes
   # for a bound `Time` argument — see `src/rqlite.cr`), falling back to
   # SQLite's own bare `"%F %H:%M:%S[.%L]"` text format for a column
