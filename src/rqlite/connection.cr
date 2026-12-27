@@ -274,6 +274,11 @@ class Rqlite::Connection < DB::Connection
   def perform_rollback_transaction : Nil
     @transaction_buffer = nil
     @savepoints.clear
+  rescue ex
+    # rqlite has rolled back, but crystal-db only ends the transaction after a
+    # successful commit. The pooled connection would refuse any further one.
+    release_from_transaction
+    raise ex
   end
 
   def perform_create_savepoint(name : String) : Nil
@@ -685,6 +690,12 @@ class Rqlite::Connection < DB::Connection
   # that return a JSON body with no `raft_index`/statement-error envelope
   # to track — just raises on a non-success status and hands back the
   # raw body string for the caller to deserialize into its own type.
+    # A failure of the whole request, e.g. a lost leadership, also comes with
+    # HTTP 200, and without results that could tell.
+    if error = json["error"]?
+      raise Rqlite::Error.new(error.as_s? || error.to_json)
+    end
+
   private def ensure_success(response : HTTP::Client::Response, request_path : String) : String
     unless response.success?
       raise Rqlite::Error.new("rqlite request to #{request_path} failed: HTTP #{response.status_code} #{response.body}")
